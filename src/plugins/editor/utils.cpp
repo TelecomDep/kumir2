@@ -1,4 +1,6 @@
 #include "utils.h"
+#include <QProcess>
+#include <QInputMethod>
 
 #include <QApplication>
 #include <QLocale>
@@ -23,42 +25,30 @@ namespace Editor
 bool Utils::isRussianLayout()
 {
 	bool result = false;
-#if defined(Q_WS_X11) || defined(Q_OS_LINUX)
-#if QT_VERSION < 0x050000
-	// Qt4 implementation
-	QString keybLang = QApplication::keyboardInputLocale().name();
-	result = keybLang.contains("ru");
-#else
-	// Qt5 implementation
-	QInputMethod *inputMethod = QApplication::inputMethod();
-	QString keybLang = inputMethod->locale().name();
-	result = keybLang.contains("ru");
-	Display *d = QX11Info::display();
-	if (d && !result) {  // Might be variant of main input method
-		// solution found at: http://www.linux.org.ru/forum/development/12852504
-		XkbStateRec xkbState;
-		XkbGetState(d, XkbUseCoreKbd, &xkbState);
-		Atom real_prop_type;
-		int fmt;
-		unsigned long nitems, extra_bytes;
-		char *prop_data = NULL;
-		Atom rules_atom = XInternAtom(d, "_XKB_RULES_NAMES", False);
-		XGetWindowProperty(d, DefaultRootWindow(d), rules_atom, 0L, 1024,
-			False, XA_STRING, &real_prop_type, &fmt, &nitems, &extra_bytes, (unsigned char **)(void *) &prop_data);
-		QStringList names;
-		for (char *p = prop_data; p - prop_data < (long)nitems && p != NULL; p += strlen(p) + 1) {
-			names.append(p);
-		}
-		if (names.count() > 3) {
-			names = names[2].split(",");
-		}
-		XFree(prop_data);
-		keybLang = names[xkbState.group];
-		result = keybLang.contains("ru");
-	}
-#endif
-#endif // X11
+    // Общая реализация для всех платформ через QInputMethod
+    QInputMethod *inputMethod = QApplication::inputMethod();
+    if (inputMethod) {
+        QLocale locale = inputMethod->locale();
+        result = locale.language() == QLocale::Russian;
+    }
 
+#if defined(Q_OS_LINUX)
+    // Дополнительная проверка для Linux через setxkbmap
+    if (!result) {
+        QProcess process;
+        process.start("setxkbmap", {"-query"});
+        process.waitForFinished(500); // Ожидаем завершения (макс. 500 мс)
+        
+        if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0) {
+            QString output = process.readAllStandardOutput();
+            // Проверяем разные варианты обозначения русской раскладки
+            result = output.contains("ru") || 
+                     output.contains("rus") ||
+                     output.contains("russian");
+        }
+    }
+
+#endif
 #ifdef Q_OS_WIN32
 	HKL l = GetKeyboardLayout(0);
 	result = unsigned(l) == 0x4190419;
